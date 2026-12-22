@@ -1,0 +1,24 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  extends: [
+    "config:recommended",
+    ":disableDigestUpdates",
+    ":enableVulnerabilityAlertsWithLabel(security)",
+  ],
+
+  // Pin mutable tags to digests and review version changes manually.
+  pinDigests: true,
+  automerge: false,
+
+  // Some sources omit release timestamps. Keep those updates reviewable.
+  minimumReleaseAge: "3 days",
+  minimumReleaseAgeBehaviour: "timestamp-optional",
+  internalChecksFilter: "strict",
+  prCreation: "not-pending",
+
+  // Open security fixes without the usual waiting period.
+  vulnerabilityAlerts: {
+    minimumReleaseAge: "0 days",
+    prCreation: "immediate",
+  },
+}
