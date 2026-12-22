@@ -1,0 +1,24 @@
+[tools]
+go = "1.26.12"
+
+[tasks.dev]
+run = "go run ./cmd/hub"
+
+[tasks.build]
+run = "go build -o bin/hub ./cmd/hub"
+
+[tasks.fmt]
+run = "go fmt ./..."
+
+[tasks.check]
+run = """
+set -eu
+files=$(gofmt -l cmd pkg)
+if [ -n "$files" ]; then
+  echo "$files"
+  exit 1
+fi
+go vet ./...
+go test -race ./...
+go build ./...
+"""
