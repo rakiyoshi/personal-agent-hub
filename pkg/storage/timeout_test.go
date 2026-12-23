@@ -108,7 +108,7 @@ func TestStalledDatabase(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Release()
-	if _, err := db.Unacked(ctx, "alice", 1); !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
+	if _, _, err := db.Unacked(ctx, "alice", 0, 1, 1); !errors.Is(err, context.DeadlineExceeded) || ctx.Err() != nil {
 		t.Errorf("err = %v, test context = %v", err, ctx.Err())
 	}
 }

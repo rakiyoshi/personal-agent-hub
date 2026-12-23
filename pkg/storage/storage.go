@@ -95,15 +95,24 @@ func (db *DB) Insert(ctx context.Context, from, to, body string) (messaging.Mess
 	return m, err
 }
 
-func (db *DB) Unacked(ctx context.Context, recipient string, limit int) ([]messaging.Message, error) {
+func (db *DB) Unacked(ctx context.Context, recipient string, afterID int64, limit, maxBytes int) ([]messaging.Message, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, db.timeout)
 	defer cancel()
-	rows, err := db.pool.Query(ctx, `SELECT id, sender, recipient, body, created_at FROM messages
-		WHERE recipient = $1 AND acked_at IS NULL ORDER BY id LIMIT $2`, recipient, limit)
+	// The size limit is applied in SQL so that bodies over it are not transferred.
+	rows, err := db.pool.Query(ctx, `SELECT id, sender, recipient, body, created_at, more FROM (
+			SELECT *, row_number() OVER w AS n, sum(octet_length(body)) OVER w AS total, lead(id) OVER w IS NOT NULL AS more
+			FROM messages WHERE recipient = $1 AND acked_at IS NULL AND id > $2
+			WINDOW w AS (ORDER BY id) ORDER BY id LIMIT $3
+		) AS m WHERE n = 1 OR total <= $4 ORDER BY id`, recipient, afterID, limit, maxBytes)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	return pgx.CollectRows(rows, pgx.RowToStructByPos[messaging.Message])
+	var more bool // Keeps the value of the last row.
+	messages, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (m messaging.Message, err error) {
+		err = row.Scan(&m.ID, &m.From, &m.To, &m.Body, &m.CreatedAt, &more)
+		return m, err
+	})
+	return messages, more, err
 }
 
 func (db *DB) Ack(ctx context.Context, recipient string, ids []int64) ([]int64, error) {

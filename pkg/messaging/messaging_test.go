@@ -8,8 +8,10 @@ import (
 )
 
 type fakeStore struct {
-	calls int
-	limit int
+	calls    int
+	afterID  int64
+	limit    int
+	maxBytes int
 }
 
 func (f *fakeStore) Insert(_ context.Context, from, to, body string) (Message, error) {
@@ -17,10 +19,10 @@ func (f *fakeStore) Insert(_ context.Context, from, to, body string) (Message, e
 	return Message{ID: 1, From: from, To: to, Body: body}, nil
 }
 
-func (f *fakeStore) Unacked(_ context.Context, _ string, limit int) ([]Message, error) {
+func (f *fakeStore) Unacked(_ context.Context, _ string, afterID int64, limit, maxBytes int) ([]Message, bool, error) {
 	f.calls++
-	f.limit = limit
-	return nil, nil
+	f.afterID, f.limit, f.maxBytes = afterID, limit, maxBytes
+	return nil, false, nil
 }
 
 func (f *fakeStore) Ack(_ context.Context, _ string, ids []int64) ([]int64, error) {
@@ -36,8 +38,8 @@ func TestInvalidInputNeverReachesStore(t *testing.T) {
 	send := func(to, body string) func() error {
 		return func() error { _, err := s.Send(t.Context(), "alice", to, body); return err }
 	}
-	receive := func(limit int) func() error {
-		return func() error { _, err := s.Receive(t.Context(), "bob", limit); return err }
+	receive := func(afterID int64, limit int) func() error {
+		return func() error { _, _, err := s.Receive(t.Context(), "bob", afterID, limit); return err }
 	}
 	ack := func(n int) func() error {
 		return func() error { _, err := s.Ack(t.Context(), "bob", make([]int64, n)); return err }
@@ -48,8 +50,9 @@ func TestInvalidInputNeverReachesStore(t *testing.T) {
 		"oversized body":    send("bob", strings.Repeat("a", MaxBodyBytes+1)),
 		"NUL in body":       send("bob", "a\x00b"),
 		"invalid UTF-8":     send("bob", "\xff"),
-		"negative limit":    receive(-1),
-		"excessive limit":   receive(MaxLimit + 1),
+		"negative limit":    receive(0, -1),
+		"excessive limit":   receive(0, MaxLimit+1),
+		"negative after_id": receive(-1, 1),
 		"no ids":            ack(0),
 		"too many ids":      ack(MaxAckIDs + 1),
 	} {
@@ -72,8 +75,8 @@ func TestBoundaryInputIsAccepted(t *testing.T) {
 		t.Error(err)
 	}
 	for in, want := range map[int]int{0: DefaultLimit, 1: 1, MaxLimit: MaxLimit} {
-		if _, err := s.Receive(t.Context(), "bob", in); err != nil || store.limit != want {
-			t.Errorf("limit %d: store got %d, err = %v", in, store.limit, err)
+		if _, _, err := s.Receive(t.Context(), "bob", 7, in); err != nil || store.limit != want || store.afterID != 7 || store.maxBytes != MaxReceiveBytes {
+			t.Errorf("limit %d: store got %+v, err = %v", in, store, err)
 		}
 	}
 }

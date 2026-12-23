@@ -55,7 +55,7 @@ func TestMessages(t *testing.T) {
 	}
 	unacked := func(agent string, limit int) []int64 {
 		t.Helper()
-		messages, err := db.Unacked(t.Context(), agent, limit)
+		messages, _, err := db.Unacked(t.Context(), agent, 0, limit, 1<<20)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -168,5 +168,52 @@ func TestDeleteAckedSkipsLockedRows(t *testing.T) {
 	}
 	if got := messageIDs(t, db); !slices.Equal(got, []int64{locked}) {
 		t.Errorf("remaining messages = %v, want %v", got, locked)
+	}
+}
+
+func TestUnackedPages(t *testing.T) {
+	db, err := Open(t.Context(), storagetest.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	var ids []int64
+	// Sizes are in bytes, not characters. Carol's message must not count as remaining for bob.
+	for _, m := range []struct{ to, body string }{{"bob", "ああ"}, {"bob", "aaaa"}, {"bob", "a"}, {"bob", strings.Repeat("a", 20)}, {"carol", "a"}} {
+		sent, err := db.Insert(t.Context(), "alice", m.to, m.body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, sent.ID)
+	}
+	for _, tc := range []struct {
+		name            string
+		afterID         int64
+		limit, maxBytes int
+		want            []int64
+		more            bool
+	}{
+		{"everything fits exactly", 0, 4, 31, ids[:4], false},
+		{"cut by count", 0, 3, 31, ids[:3], true},
+		{"cut by size", 0, 4, 30, ids[:3], true},
+		{"exact size", 0, 4, 10, ids[:2], true},
+		{"one byte short", 0, 4, 9, ids[:1], true},
+		{"after an ID", ids[1], 1, 31, ids[2:3], true},
+		{"oversized message after an ID", ids[2], 4, 10, ids[3:4], false},
+		{"oversized first message", 0, 4, 1, ids[:1], true},
+		{"after the last", ids[3], 4, 31, nil, false},
+	} {
+		messages, more, err := db.Unacked(t.Context(), "bob", tc.afterID, tc.limit, tc.maxBytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []int64
+		for _, m := range messages {
+			got = append(got, m.ID)
+		}
+		if !slices.Equal(got, tc.want) || more != tc.more {
+			t.Errorf("%s: got %v, more = %v, want %v, %v", tc.name, got, more, tc.want, tc.more)
+		}
 	}
 }

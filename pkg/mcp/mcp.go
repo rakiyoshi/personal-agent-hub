@@ -31,7 +31,8 @@ type sendOutput struct {
 }
 
 type receiveInput struct {
-	Limit int `json:"limit,omitempty" jsonschema:"maximum number of messages, 1 to 50 (default 10)"`
+	Limit   int   `json:"limit,omitempty" jsonschema:"maximum number of messages, 1 to 50 (default 10)"`
+	AfterID int64 `json:"after_id,omitempty" jsonschema:"return only messages with an ID greater than this; omit to start from the oldest"`
 }
 
 type message struct {
@@ -43,6 +44,7 @@ type message struct {
 
 type receiveOutput struct {
 	Messages []message `json:"messages"`
+	HasMore  bool      `json:"has_more" jsonschema:"whether more unacknowledged messages exist after the last one returned"`
 }
 
 type ackInput struct {
@@ -103,18 +105,21 @@ func addMessagingTools(s *mcp.Server, messages *messaging.Service) {
 		return nil, sendOutput{ID: m.ID, CreatedAt: m.CreatedAt}, nil
 	})
 	mcp.AddTool(s, &mcp.Tool{
-		Name:        "receive_messages",
-		Description: "Return unacknowledged messages sent to you, oldest first. The same messages are returned again until you pass their IDs to ack_messages.",
+		Name: "receive_messages",
+		Description: "Return unacknowledged messages sent to you, oldest first. The same messages are returned again until you pass their IDs to ack_messages. " +
+			"A response may hold fewer messages than limit because its total size is also limited. " +
+			"If has_more is true, get the next messages by calling again with after_id set to the last returned ID; this does not acknowledge anything. " +
+			"Omit after_id to start again from the oldest unacknowledged message.",
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, in receiveInput) (*mcp.CallToolResult, receiveOutput, error) {
 		id, err := agentID(ctx)
 		if err != nil {
 			return nil, receiveOutput{}, err
 		}
-		received, err := messages.Receive(ctx, id, in.Limit)
+		received, more, err := messages.Receive(ctx, id, in.AfterID, in.Limit)
 		if err != nil {
 			return nil, receiveOutput{}, publicError("receive_messages", err)
 		}
-		out := receiveOutput{Messages: make([]message, 0, len(received))}
+		out := receiveOutput{Messages: make([]message, 0, len(received)), HasMore: more}
 		for _, m := range received {
 			out.Messages = append(out.Messages, message{ID: m.ID, From: m.From, Body: m.Body, CreatedAt: m.CreatedAt})
 		}
