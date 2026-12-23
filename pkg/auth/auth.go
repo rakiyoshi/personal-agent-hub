@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 
 	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
@@ -45,6 +47,11 @@ func (a Agents) Has(id string) bool {
 		}
 	}
 	return false
+}
+
+// IDs returns the configured agent IDs in ascending order.
+func (a Agents) IDs() []string {
+	return slices.Sorted(maps.Values(a.ids))
 }
 
 func (a Agents) Require(next http.Handler) http.Handler {
