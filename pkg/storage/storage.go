@@ -18,8 +18,12 @@ import (
 // migrationLock is an arbitrary advisory lock key that serializes migrations across processes.
 const migrationLock = 7236482910
 
+// defaultTimeout bounds each message operation, including the wait for a pooled connection.
+const defaultTimeout = 5 * time.Second
+
 type DB struct {
-	pool *pgxpool.Pool
+	pool    *pgxpool.Pool
+	timeout time.Duration
 }
 
 var _ messaging.Store = (*DB)(nil)
@@ -40,7 +44,7 @@ func Open(ctx context.Context, url string) (*DB, error) {
 		pool.Close()
 		return nil, fmt.Errorf("migrate PostgreSQL: %w", err)
 	}
-	return &DB{pool: pool}, nil
+	return &DB{pool: pool, timeout: defaultTimeout}, nil
 }
 
 // migrate applies all pending files in one transaction, so a failure leaves the schema unchanged.
@@ -82,6 +86,8 @@ func (db *DB) Close() { db.pool.Close() }
 func (db *DB) Ping(ctx context.Context) error { return db.pool.Ping(ctx) }
 
 func (db *DB) Insert(ctx context.Context, from, to, body string) (messaging.Message, error) {
+	ctx, cancel := context.WithTimeout(ctx, db.timeout)
+	defer cancel()
 	m := messaging.Message{From: from, To: to, Body: body}
 	err := db.pool.QueryRow(ctx,
 		"INSERT INTO messages (sender, recipient, body) VALUES ($1, $2, $3) RETURNING id, created_at",
@@ -90,6 +96,8 @@ func (db *DB) Insert(ctx context.Context, from, to, body string) (messaging.Mess
 }
 
 func (db *DB) Unacked(ctx context.Context, recipient string, limit int) ([]messaging.Message, error) {
+	ctx, cancel := context.WithTimeout(ctx, db.timeout)
+	defer cancel()
 	rows, err := db.pool.Query(ctx, `SELECT id, sender, recipient, body, created_at FROM messages
 		WHERE recipient = $1 AND acked_at IS NULL ORDER BY id LIMIT $2`, recipient, limit)
 	if err != nil {
@@ -99,6 +107,8 @@ func (db *DB) Unacked(ctx context.Context, recipient string, limit int) ([]messa
 }
 
 func (db *DB) Ack(ctx context.Context, recipient string, ids []int64) ([]int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, db.timeout)
+	defer cancel()
 	rows, err := db.pool.Query(ctx, `UPDATE messages SET acked_at = now()
 		WHERE recipient = $1 AND id = ANY($2) AND acked_at IS NULL RETURNING id`, recipient, ids)
 	if err != nil {
