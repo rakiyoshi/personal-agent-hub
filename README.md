@@ -56,7 +56,9 @@ HUB_AGENT_TOKENS="codex=$CODEX_TOKEN,claude=$CLAUDE_TOKEN" mise run dev
 | `receive_messages` | `limit`（省略時 10、最大 50） | 自分宛ての未確認メッセージを古い順に返す |
 | `ack_messages` | `ids`（最大 100 件） | 処理済みにする。以後は受信されない |
 
-`ack_messages` を呼ぶまで同じメッセージが繰り返し返るため、受信側は処理が終わってから呼ぶ。確認済みのメッセージも DB には残る。
+`ack_messages` を呼ぶまで同じメッセージが繰り返し返るため、受信側は処理が終わってから呼ぶ。
+
+確認済みのメッセージは、確認から 30 日が過ぎると DB から削除される。期間は環境変数 `HUB_ACKED_RETENTION` に `720h` のような Go の duration 形式で指定し、`0` なら削除しない。負の値や不正な値では起動に失敗する。削除は起動時と以後 1 時間ごとに行う。未確認のメッセージは、設定から外したエージェント宛ても含めて自動では削除しない。
 
 `HUB_DATABASE_URL` が未設定の場合、これらのツールと `/readyz` は提供されない。`/readyz` は DB に接続できれば HTTP 200、できなければ 503 を返す。`/livez` は DB の状態に影響されない。
 
