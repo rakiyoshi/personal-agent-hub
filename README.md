@@ -58,6 +58,8 @@ HUB_AGENT_TOKENS="codex=$CODEX_TOKEN,claude=$CLAUDE_TOKEN" mise run dev
 
 `ack_messages` を呼ぶまで同じメッセージが繰り返し返るため、受信側は処理が終わってから呼ぶ。確認済みのメッセージも DB には残る。
 
+DB の操作が 5 秒以内に終わらない場合、各ツールは `internal error` を返す。このとき処理が DB に反映済みのこともあるため、`send_message` を再試行するとメッセージが重複する場合がある。
+
 `HUB_DATABASE_URL` が未設定の場合、これらのツールと `/readyz` は提供されない。`/readyz` は DB に接続できれば HTTP 200、できなければ 503 を返す。`/livez` は DB の状態に影響されない。
 
 ## 変更時の確認
