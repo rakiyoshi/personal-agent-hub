@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/rakiyoshi/personal-agent-hub/migrations"
 	"github.com/rakiyoshi/personal-agent-hub/pkg/messaging"
+	"github.com/rakiyoshi/personal-agent-hub/pkg/retention"
 )
 
 // migrationLock is an arbitrary advisory lock key that serializes migrations across processes.
@@ -21,6 +23,7 @@ type DB struct {
 }
 
 var _ messaging.Store = (*DB)(nil)
+var _ retention.Store = (*DB)(nil)
 
 // Open connects to PostgreSQL and applies pending migrations.
 func Open(ctx context.Context, url string) (*DB, error) {
@@ -102,4 +105,13 @@ func (db *DB) Ack(ctx context.Context, recipient string, ids []int64) ([]int64, 
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}
+
+// DeleteAcked compares against the database clock, which also sets acked_at. Rows that another
+// process is deleting are skipped instead of waited for.
+func (db *DB) DeleteAcked(ctx context.Context, period time.Duration, limit int) (int, error) {
+	tag, err := db.pool.Exec(ctx, `DELETE FROM messages WHERE id = ANY(ARRAY(
+		SELECT id FROM messages WHERE acked_at < now() - $1::interval
+		ORDER BY acked_at LIMIT $2 FOR UPDATE SKIP LOCKED))`, period, limit)
+	return int(tag.RowsAffected()), err
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/rakiyoshi/personal-agent-hub/pkg/auth"
+	"github.com/rakiyoshi/personal-agent-hub/pkg/retention"
 	"github.com/rakiyoshi/personal-agent-hub/pkg/server"
 	"github.com/rakiyoshi/personal-agent-hub/pkg/storage"
 )
@@ -21,6 +22,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	period, err := retention.Parse(os.Getenv("HUB_ACKED_RETENTION"))
+	if err != nil {
+		log.Fatal(err)
+	}
 	var db server.Database
 	if url := os.Getenv("HUB_DATABASE_URL"); url != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -30,6 +35,7 @@ func main() {
 			log.Fatal(err)
 		}
 		db = opened
+		go retention.Run(context.Background(), opened, period)
 	} else {
 		log.Print("HUB_DATABASE_URL is not set: messaging is disabled")
 	}
