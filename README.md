@@ -13,7 +13,7 @@ mise run check
 mise run dev
 ```
 
-別のターミナルから次を実行し、HTTP 200 と本文 `ok` を確認する。停止は Ctrl+C。
+別のターミナルから次を実行し、HTTP 200 と本文 `ok` を確認する。停止は Ctrl+C。SIGINT または SIGTERM を受けると、処理中のリクエストに応答してから終了する。8 秒以内に終わらない場合は打ち切り、終了コード 1 で終了する。もう一度シグナルを送ると即座に終了する。
 
 ```sh
 curl -i http://127.0.0.1:8080/livez
@@ -23,15 +23,38 @@ curl -i http://127.0.0.1:8080/livez
 
 ## MCP 接続
 
-エージェントごとに異なるランダムなトークンを生成し、環境変数 `HUB_AGENT_TOKENS` に `ID=トークン` をカンマ区切りで指定する。
+エージェントごとに異なるランダムなトークンを一度だけ生成し、Git 管理外の `.env` に保存する。
 
 ```sh
+(
+  set -C
+  umask 077
+  cat > .env <<EOF
 CODEX_TOKEN=$(openssl rand -hex 32)
 CLAUDE_TOKEN=$(openssl rand -hex 32)
+EOF
+)
+```
+
+`.env` は自分だけが読み書きできる権限で作られる。既にある場合はエラーになり、内容は変わらない。トークンを作り直す場合は `.env` を削除してから実行する。
+
+起動中の hub を Ctrl+C で止める。`.env` を読み込み、環境変数 `HUB_AGENT_TOKENS` に `ID=トークン` をカンマ区切りで指定して起動する。
+
+```sh
+. ./.env
 HUB_AGENT_TOKENS="codex=$CODEX_TOKEN,claude=$CLAUDE_TOKEN" mise run dev
 ```
 
-各クライアントには自身のトークンだけを渡す。接続先は Streamable HTTP の `http://127.0.0.1:8080/mcp`。各リクエストに `Authorization: Bearer <トークン>` を設定する。`whoami` を引数 `{}` で呼ぶと、例えば codex の場合は `{"agent_id":"codex"}` が返る。
+各クライアントには自身のトークンだけを渡す。接続先は Streamable HTTP の `http://127.0.0.1:8080/mcp`。各リクエストに `Authorization: Bearer <トークン>` を設定する。`whoami` を引数 `{}` で呼ぶと、例えば codex の場合は `{"agent_id":"codex"}` が返る。別のターミナルから curl でも確認できる。
+
+```sh
+. ./.env
+curl -s http://127.0.0.1:8080/mcp \
+  -H "Authorization: Bearer $CODEX_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -H 'Accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"whoami","arguments":{}}}'
+```
 
 未設定時や認証失敗時は `/mcp` が HTTP 401 を返す。`/livez` は常に認証不要。ID やトークンの重複、書式エラーがあると起動に失敗する。トークンに有効期限はないため、変更・失効時は設定を更新して再起動する。
 
@@ -43,9 +66,10 @@ HUB_AGENT_TOKENS="codex=$CODEX_TOKEN,claude=$CLAUDE_TOKEN" mise run dev
 mise run db
 ```
 
-別のターミナルで、前節の `HUB_AGENT_TOKENS` と合わせて指定する。
+起動中の hub を Ctrl+C で止め、別のターミナルで、前節で作成した `.env` のトークンと合わせて指定する。
 
 ```sh
+. ./.env
 export HUB_DATABASE_URL='postgres://hub:hub@127.0.0.1:5432/hub?sslmode=disable'
 HUB_AGENT_TOKENS="codex=$CODEX_TOKEN,claude=$CLAUDE_TOKEN" mise run dev
 ```
@@ -65,11 +89,32 @@ HUB_AGENT_TOKENS="codex=$CODEX_TOKEN,claude=$CLAUDE_TOKEN" mise run dev
 
 `list_agents` により、認証済みのエージェントには全エージェントの ID が公開される。トークンは返さない。
 
+DB の操作が 5 秒以内に終わらない場合、各ツールは `internal error` を返す。このとき処理が DB に反映済みのこともあるため、`send_message` を再試行するとメッセージが重複する場合がある。
+
 `HUB_DATABASE_URL` が未設定の場合、`list_agents` を除くこれらのツールと `/readyz` は提供されない。`/readyz` は DB に接続できれば HTTP 200、できなければ 503 を返す。`/livez` は DB の状態に影響されない。
+
+別のターミナルから次を実行すると、codex から claude に送ったメッセージを claude として受信できる。
+
+```sh
+. ./.env
+call_tool() {
+  curl -s http://127.0.0.1:8080/mcp \
+    -H "Authorization: Bearer $1" \
+    -H 'Content-Type: application/json' \
+    -H 'Accept: application/json, text/event-stream' \
+    -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":'"$2"'}'
+}
+call_tool "$CODEX_TOKEN" '{"name":"send_message","arguments":{"to":"claude","body":"hello"}}'
+call_tool "$CLAUDE_TOKEN" '{"name":"receive_messages","arguments":{}}'
+```
 
 ## 変更時の確認
 
 - `mise run fmt` で Go ファイルを整形する。
 - `mise run check` で整形漏れ、go vet、レース検出付きテスト、ビルドを確認する。GitHub Actions でも同じコマンドを使う。
 - `mise run build` で実行ファイルを `bin/hub` に生成する。
-- DB を使うテストは `HUB_TEST_DATABASE_URL` を設定した場合だけ実行される。ローカルでは `mise run db` の起動後に `HUB_TEST_DATABASE_URL="$HUB_DATABASE_URL" mise run check` とする。テストごとに専用のスキーマを作り、終了時に削除する。GitHub Actions では常に実行する。
+- DB を使うテストは `HUB_TEST_DATABASE_URL` を設定した場合だけ実行される。ローカルでは `mise run db` の起動後に次を実行する。テストごとに専用のスキーマを作り、終了時に削除する。GitHub Actions では常に実行する。
+
+  ```sh
+  HUB_TEST_DATABASE_URL='postgres://hub:hub@127.0.0.1:5432/hub?sslmode=disable' mise run check
+  ```
