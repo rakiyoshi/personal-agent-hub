@@ -37,6 +37,16 @@ func Parse(config string) (Agents, error) {
 	return agents, nil
 }
 
+// Has reports whether an agent with the given ID is configured.
+func (a Agents) Has(id string) bool {
+	for _, known := range a.ids {
+		if known == id {
+			return true
+		}
+	}
+	return false
+}
+
 func (a Agents) Require(next http.Handler) http.Handler {
 	verify := func(_ context.Context, token string, r *http.Request) (*sdkauth.TokenInfo, error) {
 		id := a.ids[sha256.Sum256([]byte(token))]

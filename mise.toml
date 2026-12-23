@@ -4,6 +4,10 @@ go = "1.26.12"
 [tasks.dev]
 run = "go run ./cmd/hub"
 
+[tasks.db]
+description = "Start a disposable local PostgreSQL"
+run = "docker run --rm -e POSTGRES_USER=hub -e POSTGRES_PASSWORD=hub -p 127.0.0.1:5432:5432 postgres:18"
+
 [tasks.build]
 run = "go build -o bin/hub ./cmd/hub"
 
@@ -13,7 +17,7 @@ run = "go fmt ./..."
 [tasks.check]
 run = """
 set -eu
-files=$(gofmt -l cmd pkg)
+files=$(gofmt -l cmd migrations pkg)
 if [ -n "$files" ]; then
   echo "$files"
   exit 1

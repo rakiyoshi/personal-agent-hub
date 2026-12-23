@@ -9,3 +9,15 @@ func TestInvalidConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestHas(t *testing.T) {
+	agents, err := Parse("alice=first,bob=second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, want := range map[string]bool{"alice": true, "bob": true, "carol": false, "first": false, "": false} {
+		if got := agents.Has(id); got != want {
+			t.Errorf("Has(%q) = %v", id, got)
+		}
+	}
+}
