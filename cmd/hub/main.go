@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/rakiyoshi/personal-agent-hub/pkg/auth"
+	"github.com/rakiyoshi/personal-agent-hub/pkg/retention"
 	"github.com/rakiyoshi/personal-agent-hub/pkg/server"
 	"github.com/rakiyoshi/personal-agent-hub/pkg/storage"
 )
@@ -26,8 +27,12 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	period, err := retention.Parse(os.Getenv("HUB_ACKED_RETENTION"))
+	if err != nil {
+		log.Fatal(err)
+	}
 	var db server.Database
-	closeDB := func() {}
+	runRetention, closeDB := func(context.Context) {}, func() {}
 	if url := os.Getenv("HUB_DATABASE_URL"); url != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		opened, err := storage.Open(ctx, url)
@@ -36,6 +41,7 @@ func main() {
 			log.Fatal(err)
 		}
 		db, closeDB = opened, opened.Close
+		runRetention = func(ctx context.Context) { retention.Run(ctx, opened, period) }
 	} else {
 		log.Print("HUB_DATABASE_URL is not set: messaging is disabled")
 	}
@@ -46,6 +52,7 @@ func main() {
 	}
 	// Until this point a signal terminates the process immediately, which rolls back a running migration.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	go runRetention(ctx)
 	go func() {
 		log.Printf("listening on %s", addr)
 		if err := srv.ListenAndServe(); err != http.ErrServerClosed {

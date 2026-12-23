@@ -6,7 +6,7 @@ run = "go run ./cmd/hub"
 
 [tasks.db]
 description = "Start a disposable local PostgreSQL"
-run = "docker run --rm -e POSTGRES_USER=hub -e POSTGRES_PASSWORD=hub -p 127.0.0.1:5432:5432 postgres:18"
+run = "docker run --rm -e POSTGRES_USER=hub -e POSTGRES_PASSWORD=hub -p 127.0.0.1:5432:5432 postgres:18@sha256:5bf055c7e002b432aea71501b03b09c53097f68e4456a87529efb48637fae579"
 
 [tasks.build]
 run = "go build -o bin/hub ./cmd/hub"

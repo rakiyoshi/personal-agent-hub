@@ -1,11 +1,14 @@
 package storage
 
 import (
+	"context"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/rakiyoshi/personal-agent-hub/pkg/storage/storagetest"
 )
 
@@ -81,5 +84,89 @@ func TestMessages(t *testing.T) {
 	}
 	if got := unacked("carol", 10); !slices.Equal(got, ids[2:3]) {
 		t.Errorf("carol's messages = %v", got)
+	}
+}
+
+// insertAged stores a message created a year ago and acknowledged at the given age, or never if empty.
+func insertAged(t *testing.T, db *DB, to, ackedAge string) int64 {
+	t.Helper()
+	var id int64
+	err := db.pool.QueryRow(t.Context(), `INSERT INTO messages (sender, recipient, body, created_at, acked_at)
+		VALUES ('alice', $1, 'hi', now() - interval '1 year', now() - NULLIF($2, '')::interval) RETURNING id`,
+		to, ackedAge).Scan(&id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+func messageIDs(t *testing.T, db *DB) []int64 {
+	t.Helper()
+	rows, err := db.pool.Query(t.Context(), "SELECT id FROM messages ORDER BY id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ids, err := pgx.CollectRows(rows, pgx.RowTo[int64])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return ids
+}
+
+func TestDeleteAckedKeepsUnackedAndRecent(t *testing.T) {
+	db, err := Open(t.Context(), storagetest.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	insertAged(t, db, "bob", "721 hours")
+	keep := []int64{
+		insertAged(t, db, "bob", ""),
+		insertAged(t, db, "removed-agent", ""),
+		insertAged(t, db, "bob", "719 hours"),
+	}
+	insertAged(t, db, "removed-agent", "1 year")
+	// Acknowledging an old message starts its retention period now.
+	justAcked := insertAged(t, db, "bob", "")
+	if _, err := db.Ack(t.Context(), "bob", []int64{justAcked}); err != nil {
+		t.Fatal(err)
+	}
+	keep = append(keep, justAcked)
+
+	for _, want := range []int{1, 1, 0} { // The limit applies to each call.
+		if n, err := db.DeleteAcked(t.Context(), 720*time.Hour, 1); err != nil || n != want {
+			t.Errorf("deleted %d, err = %v, want %d", n, err, want)
+		}
+	}
+	if got := messageIDs(t, db); !slices.Equal(got, keep) {
+		t.Errorf("remaining messages = %v, want %v", got, keep)
+	}
+}
+
+func TestDeleteAckedSkipsLockedRows(t *testing.T) {
+	db, err := Open(t.Context(), storagetest.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+
+	locked := insertAged(t, db, "bob", "3 hours")
+	insertAged(t, db, "bob", "2 hours")
+	tx, err := db.pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(context.Background())
+	if _, err := tx.Exec(t.Context(), "SELECT FROM messages WHERE id = $1 FOR UPDATE", locked); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if n, err := db.DeleteAcked(ctx, time.Hour, 10); err != nil || n != 1 {
+		t.Errorf("deleted %d, err = %v", n, err)
+	}
+	if got := messageIDs(t, db); !slices.Equal(got, []int64{locked}) {
+		t.Errorf("remaining messages = %v, want %v", got, locked)
 	}
 }

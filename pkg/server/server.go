@@ -24,6 +24,6 @@ func NewHandler(agents auth.Agents, db Database) http.Handler {
 		messages = messaging.NewService(db, agents.Has)
 		mux.HandleFunc("GET /readyz", readiness.NewHandler(db))
 	}
-	mux.Handle("/mcp", agents.Require(mcp.NewHandler(messages)))
+	mux.Handle("/mcp", agents.Require(mcp.NewHandler(agents.IDs(), messages)))
 	return mux
 }
