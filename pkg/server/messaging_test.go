@@ -2,12 +2,15 @@ package server
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/rakiyoshi/personal-agent-hub/pkg/auth"
+	"github.com/rakiyoshi/personal-agent-hub/pkg/messaging"
 	"github.com/rakiyoshi/personal-agent-hub/pkg/storage"
 	"github.com/rakiyoshi/personal-agent-hub/pkg/storage/storagetest"
 )
@@ -37,6 +40,7 @@ type inbox struct {
 		ID         int64
 		From, Body string
 	}
+	HasMore bool `json:"has_more"`
 }
 
 func TestMessagingAcrossRestart(t *testing.T) {
@@ -145,5 +149,90 @@ func TestDatabaseOutage(t *testing.T) {
 	}
 	if text, ok := result.Content[0].(*mcp.TextContent); !result.IsError || !ok || text.Text != "internal error" {
 		t.Errorf("result = %+v", result)
+	}
+}
+
+func TestReceivePastUnackedMessages(t *testing.T) {
+	agents, err := auth.Parse("alice=first,bob=second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := storage.Open(t.Context(), storagetest.URL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	srv := httptest.NewServer(NewHandler(agents, db))
+	defer srv.Close()
+	var last int64
+	for range messaging.MaxLimit + 1 {
+		m, err := db.Insert(t.Context(), "alice", "bob", "hi")
+		if err != nil {
+			t.Fatal(err)
+		}
+		last = m.ID
+	}
+
+	bob := connect(t, srv.URL+"/mcp", "second")
+	var first, second inbox
+	if !call(t, bob, "receive_messages", map[string]any{"limit": messaging.MaxLimit}, &first) {
+		t.Fatal("receive failed")
+	}
+	if len(first.Messages) != messaging.MaxLimit || !first.HasMore {
+		t.Fatalf("first page has %d messages, has_more = %v", len(first.Messages), first.HasMore)
+	}
+	if !call(t, bob, "receive_messages", map[string]any{"after_id": first.Messages[messaging.MaxLimit-1].ID}, &second) {
+		t.Fatal("receive failed")
+	}
+	if len(second.Messages) != 1 || second.Messages[0].ID != last || second.HasMore {
+		t.Errorf("second page = %+v", second)
+	}
+}
+
+func TestReceiveResponseSize(t *testing.T) {
+	agents, err := auth.Parse("alice=first,bob=second")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first case fits one message per response, the second spreads the limit over MaxLimit messages.
+	for name, size := range map[string]int{"largest bodies": messaging.MaxBodyBytes, "most messages": messaging.MaxReceiveBytes / messaging.MaxLimit} {
+		t.Run(name, func(t *testing.T) {
+			db, err := storage.Open(t.Context(), storagetest.URL(t))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			// Control characters have the longest JSON encoding.
+			body := strings.Repeat("\x01", size)
+			for range messaging.MaxLimit + 1 {
+				if _, err := db.Insert(t.Context(), "alice", "bob", body); err != nil {
+					t.Fatal(err)
+				}
+			}
+			req := httptest.NewRequest("POST", "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"receive_messages","arguments":{"limit":50}}}`))
+			req.Header.Set("Authorization", "Bearer second")
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			w := httptest.NewRecorder()
+			NewHandler(agents, db).ServeHTTP(w, req)
+			data, err := io.ReadAll(w.Body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var resp struct {
+				Result struct{ StructuredContent inbox }
+			}
+			if err := json.Unmarshal(data, &resp); err != nil {
+				t.Fatalf("status %d: %v", w.Code, err)
+			}
+			in := resp.Result.StructuredContent
+			t.Logf("%d messages in %d bytes", len(in.Messages), len(data))
+			if want := messaging.MaxReceiveBytes / size; min(want, messaging.MaxLimit) != len(in.Messages) || !in.HasMore {
+				t.Errorf("got %d messages, has_more = %v", len(in.Messages), in.HasMore)
+			}
+			if len(data) > 512<<10 {
+				t.Errorf("response is %d bytes", len(data))
+			}
+		})
 	}
 }

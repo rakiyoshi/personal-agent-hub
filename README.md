@@ -53,10 +53,12 @@ HUB_AGENT_TOKENS="codex=$CODEX_TOKEN,claude=$CLAUDE_TOKEN" mise run dev
 | ツール | 引数 | 動作 |
 | --- | --- | --- |
 | `send_message` | `to`, `body` | 設定済みのエージェントに送る。本文は 32 KiB まで。送信者はトークンから決まる |
-| `receive_messages` | `limit`（省略時 10、最大 50） | 自分宛ての未確認メッセージを古い順に返す |
+| `receive_messages` | `limit`（省略時 10、最大 50）, `after_id`（省略可） | 自分宛ての未確認メッセージを古い順に返す。`after_id` を指定すると、その ID より後だけを返す |
 | `ack_messages` | `ids`（最大 100 件） | 処理済みにする。以後は受信されない |
 
 `ack_messages` を呼ぶまで同じメッセージが繰り返し返るため、受信側は処理が終わってから呼ぶ。確認済みのメッセージも DB には残る。
+
+`receive_messages` の 1 回の応答は、本文の合計が 32 KiB に収まる件数までとする。続きがあれば `has_more` が `true` になる。最後に受け取った ID を `after_id` に指定すると、確認済みにせずに続きを取得できる。`after_id` を省略すると、最も古い未確認メッセージから返す。
 
 `HUB_DATABASE_URL` が未設定の場合、これらのツールと `/readyz` は提供されない。`/readyz` は DB に接続できれば HTTP 200、できなければ 503 を返す。`/livez` は DB の状態に影響されない。
 
