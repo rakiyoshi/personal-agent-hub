@@ -5,12 +5,17 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/rakiyoshi/personal-agent-hub/pkg/auth"
 	"github.com/rakiyoshi/personal-agent-hub/pkg/server"
 	"github.com/rakiyoshi/personal-agent-hub/pkg/storage"
 )
+
+// shutdownTimeout bounds the whole shutdown. It is below the 10 seconds Docker waits before SIGKILL.
+var shutdownTimeout = 8 * time.Second
 
 func main() {
 	addr := os.Getenv("HUB_ADDR")
@@ -22,6 +27,7 @@ func main() {
 		log.Fatal(err)
 	}
 	var db server.Database
+	closeDB := func() {}
 	if url := os.Getenv("HUB_DATABASE_URL"); url != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		opened, err := storage.Open(ctx, url)
@@ -29,7 +35,7 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		db = opened
+		db, closeDB = opened, opened.Close
 	} else {
 		log.Print("HUB_DATABASE_URL is not set: messaging is disabled")
 	}
@@ -38,6 +44,22 @@ func main() {
 		Handler:           server.NewHandler(agents, db),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
-	log.Printf("listening on %s", addr)
-	log.Fatal(srv.ListenAndServe())
+	// Until this point a signal terminates the process immediately, which rolls back a running migration.
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	go func() {
+		log.Printf("listening on %s", addr)
+		if err := srv.ListenAndServe(); err != http.ErrServerClosed {
+			log.Fatal(err)
+		}
+	}()
+
+	<-ctx.Done()
+	stop() // A second signal terminates the process immediately.
+	log.Print("shutting down")
+	// Exit from a timer because closing the database can also block on a stalled connection.
+	time.AfterFunc(shutdownTimeout, func() { log.Fatal("shutdown timed out") })
+	if err := srv.Shutdown(context.Background()); err != nil {
+		log.Printf("shutdown: %v", err)
+	}
+	closeDB()
 }
