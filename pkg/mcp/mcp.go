@@ -16,6 +16,10 @@ type identity struct {
 	AgentID string `json:"agent_id"`
 }
 
+type listAgentsOutput struct {
+	AgentIDs []string `json:"agent_ids"`
+}
+
 type sendInput struct {
 	To   string `json:"to" jsonschema:"recipient agent ID"`
 	Body string `json:"body" jsonschema:"message text, up to 32 KiB"`
@@ -71,6 +75,18 @@ func whoami(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallT
 	return nil, identity{AgentID: id}, err
 }
 
+func addListAgentsTool(s *mcp.Server, ids []string) {
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "list_agents",
+		Description: "Return the IDs of all configured agents, including yourself, in ascending order. Use them as the recipient of send_message.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, listAgentsOutput, error) {
+		if _, err := agentID(ctx); err != nil {
+			return nil, listAgentsOutput{}, err
+		}
+		return nil, listAgentsOutput{AgentIDs: ids}, nil
+	})
+}
+
 func addMessagingTools(s *mcp.Server, messages *messaging.Service) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "send_message",
@@ -120,10 +136,12 @@ func addMessagingTools(s *mcp.Server, messages *messaging.Service) {
 	})
 }
 
-// NewHandler serves the MCP tools. Messaging tools are omitted when messages is nil.
-func NewHandler(messages *messaging.Service) http.Handler {
+// NewHandler serves the MCP tools. agentIDs is disclosed to every authenticated agent.
+// Messaging tools are omitted when messages is nil.
+func NewHandler(agentIDs []string, messages *messaging.Service) http.Handler {
 	s := mcp.NewServer(&mcp.Implementation{Name: "personal-agent-hub", Version: "0.1.0"}, nil)
 	mcp.AddTool(s, &mcp.Tool{Name: "whoami", Description: "Return the authenticated agent ID."}, whoami)
+	addListAgentsTool(s, agentIDs)
 	if messages != nil {
 		addMessagingTools(s, messages)
 	}
