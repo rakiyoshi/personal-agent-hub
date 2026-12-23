@@ -16,6 +16,18 @@
   internalChecksFilter: "strict",
   prCreation: "not-pending",
 
+  // The mise manager only reads tool versions, so find the image in tasks.db.
+  customManagers: [
+    {
+      customType: "regex",
+      managerFilePatterns: ["mise.toml"],
+      matchStrings: [
+        "docker run [^\\n]*\\s(?<depName>postgres):(?<currentValue>[^\\s@\"]+)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?",
+      ],
+      datasourceTemplate: "docker",
+    },
+  ],
+
   // Open security fixes without the usual waiting period.
   vulnerabilityAlerts: {
     minimumReleaseAge: "0 days",
