@@ -11,13 +11,14 @@ import (
 )
 
 func TestRoutes(t *testing.T) {
-	handler := NewHandler(auth.Agents{})
+	handler := NewHandler(auth.Agents{}, nil)
 	for _, tc := range []struct {
 		method, path string
 		status       int
 	}{
 		{"GET", "/livez", 200},
 		{"POST", "/livez", 405},
+		{"GET", "/readyz", 404},
 		{"GET", "/unknown", 404},
 		{"POST", "/mcp", 401},
 	} {
@@ -42,12 +43,23 @@ func (token bearerTransport) RoundTrip(r *http.Request) (*http.Response, error) 
 	return http.DefaultTransport.RoundTrip(req)
 }
 
+func connect(t *testing.T, url, token string) *mcp.ClientSession {
+	t.Helper()
+	client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: url, HTTPClient: &http.Client{Transport: bearerTransport(token)}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { session.Close() })
+	return session
+}
+
 func TestWhoami(t *testing.T) {
 	agents, err := auth.Parse("alice=first,bob=second")
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(NewHandler(agents))
+	srv := httptest.NewServer(NewHandler(agents, nil))
 	defer srv.Close()
 	url := srv.URL + "/mcp"
 	for _, header := range []string{"", "Basic first", "Bearer wrong"} {
@@ -67,12 +79,7 @@ func TestWhoami(t *testing.T) {
 	}
 	for token, id := range map[string]string{"first": "alice", "second": "bob"} {
 		t.Run(id, func(t *testing.T) {
-			client := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
-			session, err := client.Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: url, HTTPClient: &http.Client{Transport: bearerTransport(token)}}, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer session.Close()
+			session := connect(t, url, token)
 			result, err := session.CallTool(t.Context(), &mcp.CallToolParams{Name: "whoami", Arguments: map[string]any{}})
 			if err != nil {
 				t.Fatal(err)

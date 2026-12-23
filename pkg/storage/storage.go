@@ -1,0 +1,105 @@
+// Package storage persists messages in PostgreSQL.
+package storage
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/rakiyoshi/personal-agent-hub/migrations"
+	"github.com/rakiyoshi/personal-agent-hub/pkg/messaging"
+)
+
+// migrationLock is an arbitrary advisory lock key that serializes migrations across processes.
+const migrationLock = 7236482910
+
+type DB struct {
+	pool *pgxpool.Pool
+}
+
+var _ messaging.Store = (*DB)(nil)
+
+// Open connects to PostgreSQL and applies pending migrations.
+func Open(ctx context.Context, url string) (*DB, error) {
+	config, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		// The parse error may quote the URL, which contains the password.
+		return nil, errors.New("invalid PostgreSQL connection string")
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, config)
+	if err != nil {
+		return nil, fmt.Errorf("connect to PostgreSQL: %w", err)
+	}
+	if err := pgx.BeginFunc(ctx, pool, func(tx pgx.Tx) error { return migrate(ctx, tx) }); err != nil {
+		pool.Close()
+		return nil, fmt.Errorf("migrate PostgreSQL: %w", err)
+	}
+	return &DB{pool: pool}, nil
+}
+
+// migrate applies all pending files in one transaction, so a failure leaves the schema unchanged.
+func migrate(ctx context.Context, tx pgx.Tx) error {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", int64(migrationLock)); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
+		name       text PRIMARY KEY,
+		applied_at timestamptz NOT NULL DEFAULT now()
+	)`); err != nil {
+		return err
+	}
+	names, err := fs.Glob(migrations.FS, "*.sql")
+	if err != nil {
+		return err
+	}
+	for _, name := range names {
+		tag, err := tx.Exec(ctx, "INSERT INTO schema_migrations (name) VALUES ($1) ON CONFLICT DO NOTHING", name)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			continue
+		}
+		sql, err := migrations.FS.ReadFile(name)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, string(sql)); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func (db *DB) Close() { db.pool.Close() }
+
+func (db *DB) Ping(ctx context.Context) error { return db.pool.Ping(ctx) }
+
+func (db *DB) Insert(ctx context.Context, from, to, body string) (messaging.Message, error) {
+	m := messaging.Message{From: from, To: to, Body: body}
+	err := db.pool.QueryRow(ctx,
+		"INSERT INTO messages (sender, recipient, body) VALUES ($1, $2, $3) RETURNING id, created_at",
+		from, to, body).Scan(&m.ID, &m.CreatedAt)
+	return m, err
+}
+
+func (db *DB) Unacked(ctx context.Context, recipient string, limit int) ([]messaging.Message, error) {
+	rows, err := db.pool.Query(ctx, `SELECT id, sender, recipient, body, created_at FROM messages
+		WHERE recipient = $1 AND acked_at IS NULL ORDER BY id LIMIT $2`, recipient, limit)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowToStructByPos[messaging.Message])
+}
+
+func (db *DB) Ack(ctx context.Context, recipient string, ids []int64) ([]int64, error) {
+	rows, err := db.pool.Query(ctx, `UPDATE messages SET acked_at = now()
+		WHERE recipient = $1 AND id = ANY($2) AND acked_at IS NULL RETURNING id`, recipient, ids)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[int64])
+}

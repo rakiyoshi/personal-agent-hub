@@ -1,10 +1,10 @@
 # Personal Agent Hub
 
-複数のエージェント間でメッセージを交換するための Go サービス。現在は MCP でのエージェント認証と生存確認に対応。機能の追加先は[初期設計](docs/architecture.md)を参照。
+複数のエージェント間でメッセージを交換するための Go サービス。MCP でのエージェント認証とメッセージの送受信に対応し、メッセージは PostgreSQL に保存する。構成は[設計](docs/architecture.md)を参照。
 
 ## ローカル開発
 
-[mise](https://mise.jdx.dev/) とレース検出用の C コンパイラを用意する。Go のバージョンは `mise.toml` で管理する。DB や API キーは不要。
+[mise](https://mise.jdx.dev/) とレース検出用の C コンパイラを用意する。Go のバージョンは `mise.toml` で管理する。API キーは不要。DB はメッセージの送受信を使う場合だけ用意する。
 
 ```sh
 mise trust
@@ -35,8 +35,34 @@ HUB_AGENT_TOKENS="codex=$CODEX_TOKEN,claude=$CLAUDE_TOKEN" mise run dev
 
 未設定時や認証失敗時は `/mcp` が HTTP 401 を返す。`/livez` は常に認証不要。ID やトークンの重複、書式エラーがあると起動に失敗する。トークンに有効期限はないため、変更・失効時は設定を更新して再起動する。
 
+## メッセージの送受信
+
+接続先の PostgreSQL を環境変数 `HUB_DATABASE_URL` で指定する。スキーマは起動時に自動で更新される。Docker があれば、使い捨てのローカル DB を起動できる。
+
+```sh
+mise run db
+```
+
+別のターミナルで、前節の `HUB_AGENT_TOKENS` と合わせて指定する。
+
+```sh
+export HUB_DATABASE_URL='postgres://hub:hub@127.0.0.1:5432/hub?sslmode=disable'
+HUB_AGENT_TOKENS="codex=$CODEX_TOKEN,claude=$CLAUDE_TOKEN" mise run dev
+```
+
+| ツール | 引数 | 動作 |
+| --- | --- | --- |
+| `send_message` | `to`, `body` | 設定済みのエージェントに送る。本文は 32 KiB まで。送信者はトークンから決まる |
+| `receive_messages` | `limit`（省略時 10、最大 50） | 自分宛ての未確認メッセージを古い順に返す |
+| `ack_messages` | `ids`（最大 100 件） | 処理済みにする。以後は受信されない |
+
+`ack_messages` を呼ぶまで同じメッセージが繰り返し返るため、受信側は処理が終わってから呼ぶ。確認済みのメッセージも DB には残る。
+
+`HUB_DATABASE_URL` が未設定の場合、これらのツールと `/readyz` は提供されない。`/readyz` は DB に接続できれば HTTP 200、できなければ 503 を返す。`/livez` は DB の状態に影響されない。
+
 ## 変更時の確認
 
 - `mise run fmt` で Go ファイルを整形する。
 - `mise run check` で整形漏れ、go vet、レース検出付きテスト、ビルドを確認する。GitHub Actions でも同じコマンドを使う。
 - `mise run build` で実行ファイルを `bin/hub` に生成する。
+- DB を使うテストは `HUB_TEST_DATABASE_URL` を設定した場合だけ実行される。ローカルでは `mise run db` の起動後に `HUB_TEST_DATABASE_URL="$HUB_DATABASE_URL" mise run check` とする。テストごとに専用のスキーマを作り、終了時に削除する。GitHub Actions では常に実行する。

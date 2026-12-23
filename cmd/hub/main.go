@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"os"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/rakiyoshi/personal-agent-hub/pkg/auth"
 	"github.com/rakiyoshi/personal-agent-hub/pkg/server"
+	"github.com/rakiyoshi/personal-agent-hub/pkg/storage"
 )
 
 func main() {
@@ -19,9 +21,21 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	var db server.Database
+	if url := os.Getenv("HUB_DATABASE_URL"); url != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		opened, err := storage.Open(ctx, url)
+		cancel()
+		if err != nil {
+			log.Fatal(err)
+		}
+		db = opened
+	} else {
+		log.Print("HUB_DATABASE_URL is not set: messaging is disabled")
+	}
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           server.NewHandler(agents),
+		Handler:           server.NewHandler(agents, db),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	log.Printf("listening on %s", addr)

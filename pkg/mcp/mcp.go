@@ -3,26 +3,129 @@ package mcp
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/rakiyoshi/personal-agent-hub/pkg/messaging"
 )
 
 type identity struct {
 	AgentID string `json:"agent_id"`
 }
 
-func whoami(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, identity, error) {
-	info := auth.TokenInfoFromContext(ctx)
-	if info == nil || info.UserID == "" {
-		return nil, identity{}, errors.New("missing agent identity")
-	}
-	return nil, identity{AgentID: info.UserID}, nil
+type sendInput struct {
+	To   string `json:"to" jsonschema:"recipient agent ID"`
+	Body string `json:"body" jsonschema:"message text, up to 32 KiB"`
 }
 
-func NewHandler() http.Handler {
+type sendOutput struct {
+	ID        int64     `json:"id"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type receiveInput struct {
+	Limit int `json:"limit,omitempty" jsonschema:"maximum number of messages, 1 to 50 (default 10)"`
+}
+
+type message struct {
+	ID        int64     `json:"id"`
+	From      string    `json:"from"`
+	Body      string    `json:"body"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type receiveOutput struct {
+	Messages []message `json:"messages"`
+}
+
+type ackInput struct {
+	IDs []int64 `json:"ids" jsonschema:"IDs of processed messages, up to 100"`
+}
+
+type ackOutput struct {
+	AckedIDs []int64 `json:"acked_ids"`
+}
+
+func agentID(ctx context.Context) (string, error) {
+	info := auth.TokenInfoFromContext(ctx)
+	if info == nil || info.UserID == "" {
+		return "", errors.New("missing agent identity")
+	}
+	return info.UserID, nil
+}
+
+// publicError keeps storage details out of tool results.
+func publicError(tool string, err error) error {
+	if errors.Is(err, messaging.ErrInvalid) {
+		return err
+	}
+	log.Printf("%s: %v", tool, err)
+	return errors.New("internal error")
+}
+
+func whoami(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, identity, error) {
+	id, err := agentID(ctx)
+	return nil, identity{AgentID: id}, err
+}
+
+func addMessagingTools(s *mcp.Server, messages *messaging.Service) {
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "send_message",
+		Description: "Send a message to another agent. The sender is always the authenticated agent.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in sendInput) (*mcp.CallToolResult, sendOutput, error) {
+		id, err := agentID(ctx)
+		if err != nil {
+			return nil, sendOutput{}, err
+		}
+		m, err := messages.Send(ctx, id, in.To, in.Body)
+		if err != nil {
+			return nil, sendOutput{}, publicError("send_message", err)
+		}
+		return nil, sendOutput{ID: m.ID, CreatedAt: m.CreatedAt}, nil
+	})
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "receive_messages",
+		Description: "Return unacknowledged messages sent to you, oldest first. The same messages are returned again until you pass their IDs to ack_messages.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in receiveInput) (*mcp.CallToolResult, receiveOutput, error) {
+		id, err := agentID(ctx)
+		if err != nil {
+			return nil, receiveOutput{}, err
+		}
+		received, err := messages.Receive(ctx, id, in.Limit)
+		if err != nil {
+			return nil, receiveOutput{}, publicError("receive_messages", err)
+		}
+		out := receiveOutput{Messages: make([]message, 0, len(received))}
+		for _, m := range received {
+			out.Messages = append(out.Messages, message{ID: m.ID, From: m.From, Body: m.Body, CreatedAt: m.CreatedAt})
+		}
+		return nil, out, nil
+	})
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "ack_messages",
+		Description: "Mark messages sent to you as processed so they are not returned again. Returns the IDs that were newly acknowledged.",
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, in ackInput) (*mcp.CallToolResult, ackOutput, error) {
+		id, err := agentID(ctx)
+		if err != nil {
+			return nil, ackOutput{}, err
+		}
+		acked, err := messages.Ack(ctx, id, in.IDs)
+		if err != nil {
+			return nil, ackOutput{}, publicError("ack_messages", err)
+		}
+		return nil, ackOutput{AckedIDs: append([]int64{}, acked...)}, nil
+	})
+}
+
+// NewHandler serves the MCP tools. Messaging tools are omitted when messages is nil.
+func NewHandler(messages *messaging.Service) http.Handler {
 	s := mcp.NewServer(&mcp.Implementation{Name: "personal-agent-hub", Version: "0.1.0"}, nil)
 	mcp.AddTool(s, &mcp.Tool{Name: "whoami", Description: "Return the authenticated agent ID."}, whoami)
+	if messages != nil {
+		addMessagingTools(s, messages)
+	}
 	return mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
 }
