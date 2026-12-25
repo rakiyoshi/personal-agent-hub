@@ -15,7 +15,8 @@ Go の単一モジュールから hub バイナリを生成する。ローカル
 | pkg/readiness | DB への接続確認 |
 | migrations | スキーマ変更の SQL |
 | docs | 設計判断と今後の互換性検証記録 |
-| .github/workflows | ローカルと共通の検査を実行 |
+| Dockerfile | 実行ファイルだけを含む、root 以外で動くイメージ |
+| .github/workflows | ローカルと共通の検査と、タグの push によるイメージの公開 |
 
 ## 機能追加時の境界
 

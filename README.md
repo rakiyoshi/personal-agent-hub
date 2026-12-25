@@ -108,6 +108,19 @@ call_tool "$CODEX_TOKEN" '{"name":"send_message","arguments":{"to":"claude","bod
 call_tool "$CLAUDE_TOKEN" '{"name":"receive_messages","arguments":{}}'
 ```
 
+## コンテナイメージ
+
+`v` から始まるタグを push すると、GitHub Actions が検査の後に linux/arm64 のイメージを `ghcr.io/rakiyoshi/personal-agent-hub` に公開する。タグ `v0.1.0` のイメージは `0.1.0` になる。ダイジェストは実行結果のサマリーに表示される。
+
+```sh
+git switch main && git pull
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+イメージ内の既定の待ち受けは `0.0.0.0:8080`。HTTP は暗号化されないため、外部には TLS を終端するプロキシを経由して公開する。DB のパスワードは `HUB_DATABASE_URL` に含めず、環境変数 `PGPASSWORD` でも渡せる。
+
+デプロイの設定は [infra-lab](https://github.com/rakiyoshi/infra-lab) の `kubernetes/oci/platform/personal-agent-hub` にある。
+
 ## 変更時の確認
 
 - `mise run fmt` で Go ファイルを整形する。
