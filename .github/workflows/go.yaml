@@ -1,5 +1,8 @@
 name: Go CI
 on:
+  # PRs can only share caches that were saved on main.
+  push:
+    branches: [main]
   pull_request:
   # publish.yaml runs these checks before it publishes an image.
   workflow_call:
@@ -7,8 +10,8 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded runs of a PR. Each call from another workflow gets its own
-# group, so that releases do not cancel each other.
+# Cancel superseded runs of a PR. Each push to main and each call from
+# another workflow gets its own group, so that they do not cancel each other.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
@@ -35,5 +38,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
+      # mise-action caches the tools, but not the Go build cache. The commit in
+      # the key saves a fresh cache on each run, because entries are immutable.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ hashFiles('mise.toml', 'go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ hashFiles('mise.toml', 'go.sum') }}-
       - run: mise run check
       - run: ko build --push=false ./cmd/hub
