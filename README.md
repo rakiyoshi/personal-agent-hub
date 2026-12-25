@@ -108,14 +108,11 @@ call_tool "$CODEX_TOKEN" '{"name":"send_message","arguments":{"to":"claude","bod
 call_tool "$CLAUDE_TOKEN" '{"name":"receive_messages","arguments":{}}'
 ```
 
-## コンテナイメージ
+## リリースとコンテナイメージ
 
-`v` から始まるタグを push すると、GitHub Actions が検査の後に linux/arm64 のイメージを `ghcr.io/rakiyoshi/personal-agent-hub` に公開する。タグ `v0.1.0` のイメージは `0.1.0` になる。ダイジェストは実行結果のサマリーに表示される。
+main に変更が入るたびに、[Release Drafter](https://github.com/release-drafter/release-drafter) が次のリリースの下書きを更新する。変更点は PR のラベル `enhancement`、`bug`、`documentation` で分類する。次のバージョンは、`enhancement` の PR があればマイナー、なければパッチを上げたものになる。
 
-```sh
-git switch main && git pull
-git tag v0.1.0 && git push origin v0.1.0
-```
+[Releases](https://github.com/rakiyoshi/personal-agent-hub/releases) で下書きを確認して公開すると、タグが作られ、GitHub Actions が検査の後に、[ko](https://ko.build/) でビルドした linux/arm64 のイメージを `ghcr.io/rakiyoshi/personal-agent-hub` に公開する。タグ `v0.1.0` のイメージは `0.1.0` になる。ダイジェストは実行結果のサマリーに表示される。タグを push しただけでは公開しない。
 
 イメージ内の既定の待ち受けは `0.0.0.0:8080`。HTTP は暗号化されないため、外部には TLS を終端するプロキシを経由して公開する。DB のパスワードは `HUB_DATABASE_URL` に含めず、環境変数 `PGPASSWORD` でも渡せる。
 
