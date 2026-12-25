@@ -20,7 +20,7 @@ jobs:
     env:
       KO_DOCKER_REPO: ghcr.io/rakiyoshi/personal-agent-hub
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
       - name: Build and push the image
         env:
