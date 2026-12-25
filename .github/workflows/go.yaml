@@ -35,5 +35,15 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
+      # mise-action caches the tools, but not the Go build cache. The commit in
+      # the key saves a fresh cache on each run, because entries are immutable.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/go-build
+            ~/go/pkg/mod
+          key: go-${{ runner.os }}-${{ hashFiles('mise.toml', 'go.sum') }}-${{ github.sha }}
+          restore-keys: |
+            go-${{ runner.os }}-${{ hashFiles('mise.toml', 'go.sum') }}-
       - run: mise run check
       - run: ko build --push=false ./cmd/hub
