@@ -58,6 +58,17 @@ curl -s http://127.0.0.1:8080/mcp \
 
 未設定時や認証失敗時は `/mcp` が HTTP 401 を返す。`/livez` は常に認証不要。ID やトークンの重複、書式エラーがあると起動に失敗する。トークンに有効期限はないため、変更・失効時は設定を更新して再起動する。
 
+### Cloudflare Access の OAuth で接続する
+
+ChatGPT の dots や Meta の Muse のように、任意のヘッダーではなく OAuth で接続するクライアントには、[Cloudflare Access の Managed OAuth](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/managed-oauth/) を使う。エージェントごとに別のホスト名と Access Application を用意し、hub は Access が付ける JWT の宛先（AUD）でエージェントを識別する。
+
+| 環境変数 | 値 |
+| --- | --- |
+| `HUB_ACCESS_ISSUER` | チームドメイン。例: `https://example.cloudflareaccess.com` |
+| `HUB_ACCESS_AGENTS` | `ID=AUD` のカンマ区切り。例: `dots=<AUD>,muse=<AUD>` |
+
+両方を指定した場合だけ有効になる。`HUB_AGENT_TOKENS` と併用でき、ID は両方を通して重複できない。JWT が設定したエージェントのものでなければ、Bearer トークンで認証する。JWT の署名、発行者、期限は hub でも検証する。
+
 ## メッセージの送受信
 
 接続先の PostgreSQL を環境変数 `HUB_DATABASE_URL` で指定する。スキーマは起動時に自動で更新される。Docker があれば、使い捨てのローカル DB を起動できる。

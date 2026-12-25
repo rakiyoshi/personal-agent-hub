@@ -30,6 +30,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	agents, err = agents.WithAccess(os.Getenv("HUB_ACCESS_ISSUER"), os.Getenv("HUB_ACCESS_AGENTS"))
+	if err != nil {
+		log.Fatal(err)
+	}
 	period, err := retention.Parse(os.Getenv("HUB_ACKED_RETENTION"))
 	if err != nil {
 		log.Fatal(err)

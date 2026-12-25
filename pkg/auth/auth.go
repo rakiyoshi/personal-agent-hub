@@ -14,7 +14,8 @@ import (
 )
 
 type Agents struct {
-	ids map[[32]byte]string
+	ids    map[[32]byte]string
+	access *access
 }
 
 var validID = regexp.MustCompile(`^[a-zA-Z0-9_.-]+$`)
@@ -41,19 +42,20 @@ func Parse(config string) (Agents, error) {
 
 // Has reports whether an agent with the given ID is configured.
 func (a Agents) Has(id string) bool {
-	for _, known := range a.ids {
-		if known == id {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(a.IDs(), id)
 }
 
 // IDs returns the configured agent IDs in ascending order.
 func (a Agents) IDs() []string {
-	return slices.Sorted(maps.Values(a.ids))
+	ids := slices.Collect(maps.Values(a.ids))
+	if a.access != nil {
+		ids = slices.AppendSeq(ids, maps.Values(a.access.ids))
+	}
+	slices.Sort(ids)
+	return ids
 }
 
+// Require identifies the agent by its Access JWT or, failing that, by its bearer token.
 func (a Agents) Require(next http.Handler) http.Handler {
 	verify := func(_ context.Context, token string, r *http.Request) (*sdkauth.TokenInfo, error) {
 		id := a.ids[sha256.Sum256([]byte(token))]
@@ -62,5 +64,20 @@ func (a Agents) Require(next http.Handler) http.Handler {
 		}
 		return &sdkauth.TokenInfo{UserID: id}, nil
 	}
-	return sdkauth.RequireBearerToken(verify, &sdkauth.RequireBearerTokenOptions{AllowMissingExpiration: true})(next)
+	options := &sdkauth.RequireBearerTokenOptions{AllowMissingExpiration: true}
+	bearer := sdkauth.RequireBearerToken(verify, options)(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if id := a.access.identify(r); id != "" {
+			// Only the SDK middleware can pass an identity to the tools, and it needs a bearer token.
+			// The client's Authorization header is irrelevant here, so replace it with a placeholder.
+			r = r.Clone(r.Context())
+			r.Header.Set("Authorization", "Bearer access")
+			identified := func(context.Context, string, *http.Request) (*sdkauth.TokenInfo, error) {
+				return &sdkauth.TokenInfo{UserID: id}, nil
+			}
+			sdkauth.RequireBearerToken(identified, options)(next).ServeHTTP(w, r)
+			return
+		}
+		bearer.ServeHTTP(w, r)
+	})
 }
