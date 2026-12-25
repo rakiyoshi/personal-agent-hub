@@ -1,0 +1,22 @@
+name: Release Drafter
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Concurrent runs could each create a draft. Dropping a pending run is fine,
+# because the next one covers every change since the last release.
+concurrency:
+  group: ${{ github.workflow }}
+
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: read
+    steps:
+      - uses: release-drafter/release-drafter@219950ee989b0cc9e6515de35a006bb6686309b7 # v8

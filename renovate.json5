@@ -16,13 +16,21 @@
   internalChecksFilter: "strict",
   prCreation: "not-pending",
 
-  // The mise manager only reads tool versions, so find the image in tasks.db.
+  // Find the images that the built-in managers do not read: tasks.db in mise.toml and the base image for ko.
   customManagers: [
     {
       customType: "regex",
       managerFilePatterns: ["mise.toml"],
       matchStrings: [
         "docker run [^\\n]*\\s(?<depName>postgres):(?<currentValue>[^\\s@\"]+)(?:@(?<currentDigest>sha256:[a-f0-9]{64}))?",
+      ],
+      datasourceTemplate: "docker",
+    },
+    {
+      customType: "regex",
+      managerFilePatterns: ["/(^|/)\\.ko\\.yaml$/"],
+      matchStrings: [
+        "defaultBaseImage:\\s(?<depName>[^\\s:@]+):(?<currentValue>[^\\s@]+)@(?<currentDigest>sha256:[a-f0-9]{64})",
       ],
       datasourceTemplate: "docker",
     },

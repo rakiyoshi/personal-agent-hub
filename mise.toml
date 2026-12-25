@@ -1,5 +1,6 @@
 [tools]
 go = "1.27.5"
+"aqua:ko-build/ko" = "0.19.2"
 
 [tasks.dev]
 run = "go run ./cmd/hub"

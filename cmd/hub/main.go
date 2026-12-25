@@ -18,10 +18,13 @@ import (
 // shutdownTimeout bounds the whole shutdown. It is below the 10 seconds Docker waits before SIGKILL.
 var shutdownTimeout = 8 * time.Second
 
+// defaultAddr is used if HUB_ADDR is not set. The container image overrides it at link time (see .ko.yaml).
+var defaultAddr = "127.0.0.1:8080"
+
 func main() {
 	addr := os.Getenv("HUB_ADDR")
 	if addr == "" {
-		addr = "127.0.0.1:8080"
+		addr = defaultAddr
 	}
 	agents, err := auth.Parse(os.Getenv("HUB_AGENT_TOKENS"))
 	if err != nil {

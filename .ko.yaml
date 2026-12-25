@@ -1,0 +1,15 @@
+defaultBaseImage: gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5
+defaultPlatforms:
+  - linux/arm64
+builds:
+  - id: hub
+    main: ./cmd/hub
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s
+      # The default address is loopback, which is unreachable from outside the container.
+      # ko cannot set environment variables in the image, so change the default here.
+      - -X main.defaultAddr=0.0.0.0:8080

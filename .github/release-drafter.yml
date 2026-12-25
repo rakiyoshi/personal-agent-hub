@@ -1,0 +1,20 @@
+name-template: v$RESOLVED_VERSION
+tag-template: v$RESOLVED_VERSION
+# The minor version goes up if an enhancement is included, otherwise the patch version.
+categories:
+  - title: 機能追加
+    semver-increment: minor
+    when:
+      label: enhancement
+  - title: 不具合修正
+    when:
+      label: bug
+  - title: ドキュメント
+    when:
+      label: documentation
+  - title: その他
+change-title-escapes: '\<*_&'
+template: |
+  $CHANGES
+
+  **Full Changelog**: https://github.com/$OWNER/$REPOSITORY/compare/$PREVIOUS_TAG...$RESOLVED_TAG
