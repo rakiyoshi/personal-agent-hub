@@ -1,0 +1,34 @@
+name: Publish image
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    uses: ./.github/workflows/go.yaml
+
+  publish:
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    env:
+      KO_DOCKER_REPO: ghcr.io/rakiyoshi/personal-agent-hub
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5
+      - name: Build and push the image
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          echo "$GITHUB_TOKEN" | ko login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          ko build ./cmd/hub --bare --sbom=none \
+            --tags "${GITHUB_REF_NAME#v}" \
+            --image-label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
+            --image-refs "$RUNNER_TEMP/image-refs"
+          cat "$RUNNER_TEMP/image-refs" >> "$GITHUB_STEP_SUMMARY"
