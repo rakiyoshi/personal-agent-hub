@@ -1,5 +1,8 @@
 name: Go CI
 on:
+  # PRs can only share caches that were saved on main.
+  push:
+    branches: [main]
   pull_request:
   # publish.yaml runs these checks before it publishes an image.
   workflow_call:
@@ -7,8 +10,8 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded runs of a PR. Each call from another workflow gets its own
-# group, so that releases do not cancel each other.
+# Cancel superseded runs of a PR. Each push to main and each call from
+# another workflow gets its own group, so that they do not cancel each other.
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
